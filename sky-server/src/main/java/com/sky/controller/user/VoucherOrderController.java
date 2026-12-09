@@ -22,8 +22,10 @@ public class VoucherOrderController {
 
     @PostMapping("/seckill/{id}")
     @ApiOperation("Seckill a voucher")
-    public Result<Long> seckillVoucher(@PathVariable("id") Long voucherId) {
-        return Result.success(voucherOrderService.seckillVoucher(voucherId));
+    public Result<String> seckillVoucher(@PathVariable("id") Long voucherId) {
+        // 秒杀订单使用分布式 Long ID，直接作为 JSON number 会超过
+        // JavaScript 的安全整数范围，因此在 API 边界返回字符串。
+        return Result.success(String.valueOf(voucherOrderService.seckillVoucher(voucherId)));
     }
 
     @GetMapping("/{id}/status")
