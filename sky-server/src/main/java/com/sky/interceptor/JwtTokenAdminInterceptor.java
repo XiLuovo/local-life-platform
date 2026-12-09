@@ -56,4 +56,15 @@ public class JwtTokenAdminInterceptor implements HandlerInterceptor {
             return false;
         }
     }
+
+    /**
+     * 请求结束后清理线程本地变量。
+     *
+     * 线程池里的线程会被复用，如果不清理，上一个请求写入的 empId 会残留在
+     * 下一个请求上（串号），同时 ThreadLocalMap 的 Entry 也不会被回收。
+     */
+    @Override
+    public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
+        BaseContext.removeCurrentId();
+    }
 }
