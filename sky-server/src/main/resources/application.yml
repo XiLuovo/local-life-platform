@@ -95,6 +95,7 @@ sky:
     pack-fee-per-item: 0
   seckill:
     consumer-name: ${SKY_SECKILL_CONSUMER_NAME:${HOSTNAME:local}}
+    consumer-concurrency: ${SKY_SECKILL_CONSUMER_CONCURRENCY:1}
     max-retries: ${SKY_SECKILL_MAX_RETRIES:3}
     retry-delay-ms: ${SKY_SECKILL_RETRY_DELAY_MS:2000}
     claim-idle-ms: ${SKY_SECKILL_CLAIM_IDLE_MS:30000}

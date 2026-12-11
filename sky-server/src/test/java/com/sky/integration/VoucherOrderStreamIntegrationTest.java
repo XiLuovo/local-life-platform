@@ -3,6 +3,13 @@ package com.sky.integration;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import com.sky.entity.Voucher;
+import com.sky.mapper.SeckillVoucherMapper;
+import com.sky.service.VoucherService;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import java.time.LocalDateTime;
+import static org.mockito.Mockito.doThrow;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.actuate.metrics.AutoConfigureMetrics;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -48,6 +55,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 @Testcontainers
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @ActiveProfiles("it")
 @AutoConfigureMetrics
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -91,8 +99,133 @@ class VoucherOrderStreamIntegrationTest {
     private JdbcTemplate jdbcTemplate;
     @Autowired
     private StringRedisTemplate stringRedisTemplate;
+    @Autowired
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
+    @Autowired
+    private VoucherService voucherService;
+    @SpyBean
+    private SeckillVoucherMapper activityQueries;
     @LocalManagementPort
     private int managementPort;
+
+    @org.junit.jupiter.api.BeforeEach
+    void preloadSqlFixtureStock() {
+        for (long id = 2; id <= 6; id++) {
+            stringRedisTemplate.opsForValue().setIfAbsent("seckill:stock:" + id,
+                    String.valueOf(jdbcTemplate.queryForObject(
+                            "SELECT stock FROM tb_seckill_voucher WHERE voucher_id=?", Integer.class, id)));
+        }
+    }
+
+    private Voucher newActivity(String title, LocalDateTime begin, LocalDateTime end) {
+        Voucher voucher = Voucher.builder().shopId(2L).title(title)
+                .payValue(3000L).actualValue(990L).type(1).stock(3)
+                .beginTime(begin).endTime(end).build();
+        voucherService.addSeckillVoucher(voucher);
+        return voucher;
+    }
+
+    @Test
+    void cachedActivityStillEnforcesStartAndEndTimes() throws Exception {
+        LocalDateTime now = LocalDateTime.now();
+        Voucher future = newActivity("Not started", now.plusHours(1), now.plusHours(2));
+        Voucher ended = newActivity("Ended", now.minusHours(2), now.minusHours(1));
+        String token = login("13800000904");
+        for (Voucher voucher : new Voucher[]{future, ended}) {
+            doThrow(new IllegalStateException("Activity reads are unavailable"))
+                    .when(activityQueries).getByVoucherId(voucher.getId());
+            JsonNode response = postForJson("/user/voucher-order/seckill/" + voucher.getId(),
+                    authenticatedEntity(token, null));
+            assertEquals(0, response.path("code").asInt(), response.toString());
+            assertEquals(voucher == future ? "Seckill has not started" : "Seckill has already ended",
+                    response.path("msg").asText());
+            assertEquals("3", stringRedisTemplate.opsForValue().get("seckill:stock:" + voucher.getId()));
+        }
+    }
+
+    @Test
+    void missingActivityMetadataCanReloadWithoutRestoringReservedStock() throws Exception {
+        LocalDateTime now = LocalDateTime.now();
+        Voucher voucher = newActivity("Metadata evicted", now.minusHours(1), now.plusHours(1));
+        // Simulate all stock already reserved, while MySQL has not caught up.
+        stringRedisTemplate.opsForValue().set("seckill:stock:" + voucher.getId(), "0");
+        stringRedisTemplate.delete("seckill:activity:" + voucher.getId());
+        String token = login("13800000905");
+        JsonNode first = postForJson("/user/voucher-order/seckill/" + voucher.getId(),
+                authenticatedEntity(token, null));
+        assertEquals("Out of stock", first.path("msg").asText());
+        doThrow(new IllegalStateException("Activity reads are unavailable"))
+                .when(activityQueries).getByVoucherId(voucher.getId());
+        JsonNode second = postForJson("/user/voucher-order/seckill/" + voucher.getId(),
+                authenticatedEntity(token, null));
+        assertEquals("Out of stock", second.path("msg").asText());
+        assertEquals("0", stringRedisTemplate.opsForValue().get("seckill:stock:" + voucher.getId()));
+    }
+
+    @Test
+    void nonexistentActivityIsBrieflyCached() throws Exception {
+        String token = login("13800000906");
+        JsonNode first = postForJson("/user/voucher-order/seckill/999999",
+                authenticatedEntity(token, null));
+        assertEquals("Seckill voucher not found", first.path("msg").asText());
+        doThrow(new IllegalStateException("Activity reads are unavailable"))
+                .when(activityQueries).getByVoucherId(999999L);
+        JsonNode second = postForJson("/user/voucher-order/seckill/999999",
+                authenticatedEntity(token, null));
+        assertEquals("Seckill voucher not found", second.path("msg").asText());
+    }
+
+    @Test
+    void missingReservedStockIsRejectedWithoutReinitializingIt() throws Exception {
+        Voucher voucher = Voucher.builder().shopId(2L).title("Lost stock state")
+                .payValue(3000L).actualValue(990L).type(1).stock(3)
+                .beginTime(LocalDateTime.now().minusHours(1))
+                .endTime(LocalDateTime.now().plusHours(1)).build();
+        voucherService.addSeckillVoucher(voucher);
+        stringRedisTemplate.delete("seckill:stock:" + voucher.getId());
+        String token = login("13800000903");
+        JsonNode response = postForJson("/user/voucher-order/seckill/" + voucher.getId(),
+                authenticatedEntity(token, null));
+        assertEquals(0, response.path("code").asInt(), response.toString());
+        assertEquals("Seckill stock is unavailable; please retry later", response.path("msg").asText());
+        org.junit.jupiter.api.Assertions.assertNull(stringRedisTemplate.opsForValue().get("seckill:stock:" + voucher.getId()));
+        // Restoring this fresh test fixture allows the same user to try again:
+        // the rejected request must not leave a purchase marker behind.
+        stringRedisTemplate.opsForValue().set("seckill:stock:" + voucher.getId(), "3");
+        long orderId = createSeckillOrder(token, voucher.getId());
+        assertEquals("SUCCESS", awaitTerminalStatus(token, orderId).path("data").path("status").asText());
+    }
+
+    @Test
+    void rolledBackActivityCannotBeAdmitted() throws Exception {
+        Voucher voucher = Voucher.builder().shopId(2L).title("Rolled back activity")
+                .payValue(3000L).actualValue(990L).type(1).stock(3)
+                .beginTime(LocalDateTime.now().minusHours(1))
+                .endTime(LocalDateTime.now().plusHours(1)).build();
+        new org.springframework.transaction.support.TransactionTemplate(transactionManager).execute(status -> {
+            voucherService.addSeckillVoucher(voucher);
+            status.setRollbackOnly();
+            return null;
+        });
+        JsonNode response = postForJson("/user/voucher-order/seckill/" + voucher.getId(),
+                authenticatedEntity(login("13800000902"), null));
+        assertEquals(0, response.path("code").asInt(), response.toString());
+        assertEquals("Seckill voucher not found", response.path("msg").asText());
+    }
+
+    @Test
+    void warmedActivityCanAdmitWithoutReadingMysql() throws Exception {
+        Voucher voucher = Voucher.builder().shopId(2L).title("Cached activity")
+                .payValue(3000L).actualValue(990L).type(1).stock(3)
+                .beginTime(LocalDateTime.now().minusHours(1))
+                .endTime(LocalDateTime.now().plusHours(1)).build();
+        voucherService.addSeckillVoucher(voucher);
+        doThrow(new IllegalStateException("Activity reads are unavailable"))
+                .when(activityQueries).getByVoucherId(voucher.getId());
+        String token = login("13800000901");
+        long orderId = createSeckillOrder(token, voucher.getId());
+        assertEquals("SUCCESS", awaitTerminalStatus(token, orderId).path("data").path("status").asText());
+    }
 
     @Test
     void userCanCreateSeckillOrderAndObserveSuccess() throws Exception {

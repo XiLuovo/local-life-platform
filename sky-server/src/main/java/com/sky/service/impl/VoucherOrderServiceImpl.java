@@ -1,5 +1,6 @@
 package com.sky.service.impl;
 
+import com.sky.cache.SeckillActivityCache;
 import com.sky.constant.MessageConstant;
 import com.sky.constant.RedisConstants;
 import com.sky.context.BaseContext;
@@ -50,6 +51,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Service
 @Slf4j
@@ -69,6 +71,8 @@ public class VoucherOrderServiceImpl implements VoucherOrderService {
     private static final DefaultRedisScript<Long> MALFORMED_SCRIPT = script("seckill_malformed.lua");
 
     @Autowired
+    private SeckillActivityCache activityCache;
+    @Autowired
     private SeckillVoucherMapper seckillVoucherMapper;
     @Autowired
     private VoucherOrderMapper voucherOrderMapper;
@@ -83,6 +87,8 @@ public class VoucherOrderServiceImpl implements VoucherOrderService {
 
     @Value("${sky.seckill.consumer-name:${HOSTNAME:local}}")
     private String consumerName;
+    @Value("${sky.seckill.consumer-concurrency:1}")
+    private int consumerConcurrency;
     @Value("${sky.seckill.max-retries:3}")
     private int maxRetries;
     @Value("${sky.seckill.retry-delay-ms:2000}")
@@ -97,6 +103,9 @@ public class VoucherOrderServiceImpl implements VoucherOrderService {
 
     @PostConstruct
     private void init() {
+        if (consumerConcurrency < 1 || consumerConcurrency > 16) {
+            throw new IllegalArgumentException("sky.seckill.consumer-concurrency must be between 1 and 16");
+        }
         consumerName = createConsumerName(consumerName);
         maxRetries = Math.max(1, maxRetries);
         retryDelayMs = Math.max(100, retryDelayMs);
@@ -105,13 +114,20 @@ public class VoucherOrderServiceImpl implements VoucherOrderService {
 
         initStreamGroup();
         running.set(true);
-        orderExecutor = Executors.newSingleThreadExecutor(runnable -> {
-            Thread thread = new Thread(runnable, "voucher-order-" + consumerName);
+        AtomicInteger threadNumber = new AtomicInteger();
+        orderExecutor = Executors.newFixedThreadPool(consumerConcurrency, runnable -> {
+            Thread thread = new Thread(runnable,
+                    "voucher-order-" + consumerName + "-" + threadNumber.incrementAndGet());
             thread.setDaemon(true);
             return thread;
         });
-        orderExecutor.submit(new VoucherOrderHandler());
-        log.info("Voucher order consumer started, consumerName={}", consumerName);
+        // Submit only long-lived workers. Each reads and finishes one record at a time;
+        // messages stay in Redis instead of accumulating in an executor task queue.
+        for (int worker = 1; worker <= consumerConcurrency; worker++) {
+            String workerName = consumerName + "-" + worker;
+            orderExecutor.submit(new VoucherOrderHandler(workerName));
+            log.info("Voucher order consumer started, consumerName={}", workerName);
+        }
     }
 
     @PreDestroy
@@ -141,7 +157,7 @@ public class VoucherOrderServiceImpl implements VoucherOrderService {
                 throw new BaseException(MessageConstant.USER_NOT_LOGIN);
             }
 
-            SeckillVoucher seckillVoucher = seckillVoucherMapper.getByVoucherId(voucherId);
+            SeckillVoucher seckillVoucher = activityCache.find(voucherId);
             if (seckillVoucher == null) {
                 outcome = AdmissionOutcome.VOUCHER_NOT_FOUND;
                 throw new BaseException("Seckill voucher not found");
@@ -156,11 +172,6 @@ public class VoucherOrderServiceImpl implements VoucherOrderService {
                 outcome = AdmissionOutcome.ENDED;
                 throw new BaseException("Seckill has already ended");
             }
-
-            stringRedisTemplate.opsForValue().setIfAbsent(
-                    RedisConstants.SECKILL_STOCK_KEY + voucherId,
-                    String.valueOf(seckillVoucher.getStock())
-            );
 
             long orderId = redisIdWorker.nextId("voucher-order");
             Long result = stringRedisTemplate.execute(
@@ -183,6 +194,9 @@ public class VoucherOrderServiceImpl implements VoucherOrderService {
             if (code == 2) {
                 outcome = AdmissionOutcome.DUPLICATE;
                 throw new BaseException("Duplicate voucher order is not allowed");
+            }
+            if (code == 3) {
+                throw new BaseException("Seckill stock is unavailable; please retry later");
             }
             if (code != 0) {
                 throw new BaseException("Unexpected seckill result");
@@ -255,20 +269,26 @@ public class VoucherOrderServiceImpl implements VoucherOrderService {
 
     private class VoucherOrderHandler implements Runnable {
 
+        private final String workerName;
+
+        private VoucherOrderHandler(String workerName) {
+            this.workerName = workerName;
+        }
+
         @Override
         public void run() {
             while (running.get() && !Thread.currentThread().isInterrupted()) {
                 try {
-                    if (processOwnPendingRecord()) {
+                    if (processOwnPendingRecord(workerName)) {
                         continue;
                     }
-                    if (claimAndProcessStaleRecord()) {
+                    if (claimAndProcessStaleRecord(workerName)) {
                         continue;
                     }
 
                     StreamOperations<String, String, String> operations = stringRedisTemplate.opsForStream();
                     List<MapRecord<String, String, String>> records = operations.read(
-                            Consumer.from(ORDER_GROUP, consumerName),
+                            Consumer.from(ORDER_GROUP, workerName),
                             StreamReadOptions.empty().count(1).block(Duration.ofMillis(blockTimeoutMs)),
                             StreamOffset.create(RedisConstants.STREAM_ORDERS_KEY, ReadOffset.lastConsumed())
                     );
@@ -280,18 +300,24 @@ public class VoucherOrderServiceImpl implements VoucherOrderService {
                         Thread.currentThread().interrupt();
                         break;
                     }
-                    log.error("Voucher order consumer loop failed, consumerName={}", consumerName, e);
+                    log.error("Voucher order consumer loop failed, consumerName={}", workerName, e);
                     seckillMetrics.recordStreamEvent(StreamEvent.CONSUMER_ERROR, 1);
+                    try {
+                        TimeUnit.MILLISECONDS.sleep(retryDelayMs);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
                 }
             }
         }
     }
 
-    private boolean processOwnPendingRecord() {
+    private boolean processOwnPendingRecord(String workerName) {
         StreamOperations<String, String, String> operations = stringRedisTemplate.opsForStream();
         PendingMessages pendingMessages = operations.pending(
                 RedisConstants.STREAM_ORDERS_KEY,
-                Consumer.from(ORDER_GROUP, consumerName),
+                Consumer.from(ORDER_GROUP, workerName),
                 Range.unbounded(),
                 1
         );
@@ -305,7 +331,7 @@ public class VoucherOrderServiceImpl implements VoucherOrderService {
         }
 
         List<MapRecord<String, String, String>> records = operations.read(
-                Consumer.from(ORDER_GROUP, consumerName),
+                Consumer.from(ORDER_GROUP, workerName),
                 StreamReadOptions.empty().count(1),
                 StreamOffset.create(RedisConstants.STREAM_ORDERS_KEY, ReadOffset.from("0"))
         );
@@ -316,7 +342,7 @@ public class VoucherOrderServiceImpl implements VoucherOrderService {
         return true;
     }
 
-    private boolean claimAndProcessStaleRecord() {
+    private boolean claimAndProcessStaleRecord(String workerName) {
         StreamOperations<String, String, String> operations = stringRedisTemplate.opsForStream();
         PendingMessages pendingMessages = operations.pending(
                 RedisConstants.STREAM_ORDERS_KEY,
@@ -326,7 +352,7 @@ public class VoucherOrderServiceImpl implements VoucherOrderService {
         );
         List<RecordId> staleIds = new ArrayList<>();
         for (PendingMessage pending : pendingMessages) {
-            if (!consumerName.equals(pending.getConsumerName())
+            if (!workerName.equals(pending.getConsumerName())
                     && pending.getElapsedTimeSinceLastDelivery().toMillis() >= claimIdleMs) {
                 staleIds.add(pending.getId());
                 break;
@@ -342,7 +368,7 @@ public class VoucherOrderServiceImpl implements VoucherOrderService {
                 (RedisCallback<List<ByteRecord>>) connection -> connection.streamCommands().xClaim(
                         rawStreamKey,
                         ORDER_GROUP,
-                        consumerName,
+                        workerName,
                         Duration.ofMillis(claimIdleMs),
                         staleIds.toArray(new RecordId[0])
                 )

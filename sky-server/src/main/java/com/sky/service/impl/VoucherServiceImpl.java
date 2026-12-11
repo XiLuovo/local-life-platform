@@ -1,5 +1,6 @@
 package com.sky.service.impl;
 
+import com.sky.cache.SeckillActivityCache;
 import com.sky.constant.RedisConstants;
 import com.sky.entity.SeckillVoucher;
 import com.sky.entity.Voucher;
@@ -10,6 +11,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -17,6 +20,8 @@ import java.util.List;
 @Service
 public class VoucherServiceImpl implements VoucherService {
 
+    @Autowired
+    private SeckillActivityCache activityCache;
     @Autowired
     private VoucherMapper voucherMapper;
     @Autowired
@@ -48,10 +53,17 @@ public class VoucherServiceImpl implements VoucherService {
                 .updateTime(now)
                 .build();
         seckillVoucherMapper.insert(seckillVoucher);
-        stringRedisTemplate.opsForValue().set(
-                RedisConstants.SECKILL_STOCK_KEY + voucher.getId(),
-                String.valueOf(voucher.getStock())
-        );
+        // Publish only after the database row is committed. Stock is initialized
+        // only for this newly created activity, never by the admission fallback.
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                stringRedisTemplate.opsForValue().setIfAbsent(
+                        RedisConstants.SECKILL_STOCK_KEY + voucher.getId(),
+                        String.valueOf(voucher.getStock()));
+                activityCache.warm(seckillVoucher);
+            }
+        });
     }
 
     @Override

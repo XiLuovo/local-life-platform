@@ -14,6 +14,7 @@ public final class RedisConstants {
     public static final String FEED_KEY = "feed:";
     public static final String FOLLOW_KEY = "follows:";
     public static final String USER_SIGN_KEY = "sign:";
+    public static final String SECKILL_ACTIVITY_KEY = "seckill:activity:";
     public static final String SECKILL_STOCK_KEY = "seckill:stock:";
     public static final String SECKILL_ORDER_STATUS_KEY = "seckill:order:status:";
     public static final String SECKILL_ORDER_RETRY_KEY = "seckill:order:retry:";

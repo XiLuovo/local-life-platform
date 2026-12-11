@@ -7,7 +7,11 @@ local orderKey = 'seckill:order:' .. voucherId
 local statusKey = 'seckill:order:status:' .. orderId
 local statusTtl = ARGV[4]
 
-if (tonumber(redis.call('get', stockKey)) <= 0) then
+local stock = tonumber(redis.call('get', stockKey))
+if (stock == nil) then
+    return 3
+end
+if (stock <= 0) then
     return 1
 end
 

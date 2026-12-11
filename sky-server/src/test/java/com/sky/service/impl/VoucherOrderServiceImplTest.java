@@ -77,6 +77,9 @@ class VoucherOrderServiceImplTest {
     @BeforeEach
     void setUp() {
         BaseContext.removeCurrentId();
+        org.mockito.Mockito.lenient().when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
+        ReflectionTestUtils.setField(voucherOrderService, "activityCache",
+                new com.sky.cache.SeckillActivityCache(stringRedisTemplate, seckillVoucherMapper));
     }
 
     @AfterEach
@@ -123,7 +126,7 @@ class VoucherOrderServiceImplTest {
         );
 
         assertEquals("Seckill has not started", exception.getMessage());
-        verifyNoInteractions(redisIdWorker, stringRedisTemplate);
+        verifyNoInteractions(redisIdWorker);
         verify(seckillMetrics).recordAdmission(eq(AdmissionOutcome.NOT_STARTED), anyLong());
     }
 
@@ -140,7 +143,7 @@ class VoucherOrderServiceImplTest {
         );
 
         assertEquals("Seckill has already ended", exception.getMessage());
-        verifyNoInteractions(redisIdWorker, stringRedisTemplate);
+        verifyNoInteractions(redisIdWorker);
         verify(seckillMetrics).recordAdmission(eq(AdmissionOutcome.ENDED), anyLong());
     }
 
