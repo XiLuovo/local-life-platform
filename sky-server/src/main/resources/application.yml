@@ -29,6 +29,12 @@ spring:
     active: dev
   main:
     allow-circular-references: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:19092}
+  task:
+    scheduling:
+      pool:
+        size: 4
   datasource:
     druid:
       driver-class-name: ${sky.datasource.driver-class-name}
@@ -101,5 +107,18 @@ sky:
     claim-idle-ms: ${SKY_SECKILL_CLAIM_IDLE_MS:30000}
     block-timeout-ms: ${SKY_SECKILL_BLOCK_TIMEOUT_MS:2000}
     metrics-refresh-ms: ${SKY_SECKILL_METRICS_REFRESH_MS:5000}
-  baidu:
+  order-events:
+    enabled: ${SKY_ORDER_EVENTS_ENABLED:false}
+    publisher-enabled: ${SKY_ORDER_EVENTS_PUBLISHER_ENABLED:true}
+    topic: ${SKY_ORDER_EVENTS_TOPIC:order.paid.v1}
+    partitions: 3
+    replicas: 1
+    poll-interval-ms: 500
+    lease-ms: 30000
+    send-timeout-ms: 11000
+    retry-delay-ms: 1000
+    max-retry-delay-ms: 60000
+    consumer-retries: 2
+    consumer-retry-delay-ms: 1000
+    metrics-refresh-ms: 5000  baidu:
     ak: your-ak

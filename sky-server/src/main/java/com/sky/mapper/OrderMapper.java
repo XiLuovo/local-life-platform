@@ -41,6 +41,9 @@ public interface OrderMapper {
     @Select("select * from orders where number = #{orderNumber}")
     Orders getByNumber(String orderNumber);
 
+    @Select("select * from orders where number = #{orderNumber} for update")
+    Orders getByNumberForUpdate(String orderNumber);
+
     /**
      * Update order data.
      *

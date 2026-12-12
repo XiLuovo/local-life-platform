@@ -26,6 +26,7 @@ import com.sky.mapper.OrderDetailMapper;
 import com.sky.mapper.OrderMapper;
 import com.sky.mapper.ShoppingCartMapper;
 import com.sky.mapper.UserMapper;
+import com.sky.orderevent.OrderPaymentCompletion;
 import com.sky.result.PageResult;
 import com.sky.service.OrderService;
 import com.sky.utils.HttpClientUtil;
@@ -70,6 +71,8 @@ public class OrderServiceImpl implements OrderService {
     private WeChatPayUtil weChatPayUtil;
     @Autowired
     private WebSocketServer webSocketServer;
+    @Autowired
+    private OrderPaymentCompletion orderPaymentCompletion;
 
     @Value("${sky.shop.address}")
     private String shopAddress;
@@ -243,40 +246,8 @@ public class OrderServiceImpl implements OrderService {
     }
 
     @Override
-    @Transactional
     public void paySuccess(String outTradeNo) {
-        Orders ordersDB = orderMapper.getByNumber(outTradeNo);
-        if (ordersDB == null) {
-            throw new OrderBusinessException(MessageConstant.ORDER_NOT_FOUND);
-        }
-
-        if (Orders.PAID.equals(ordersDB.getPayStatus())) {
-            log.info("Payment callback already handled, orderNumber={}", outTradeNo);
-            return;
-        }
-
-        Orders orders = Orders.builder()
-                .id(ordersDB.getId())
-                .status(Orders.TO_BE_CONFIRMED)
-                .payStatus(Orders.PAID)
-                .checkoutTime(LocalDateTime.now())
-                .build();
-
-        int updated = orderMapper.updateByIdAndStatus(orders, Orders.PENDING_PAYMENT);
-        if (updated == 0) {
-            Orders latestOrder = orderMapper.getById(ordersDB.getId());
-            if (latestOrder != null && Orders.PAID.equals(latestOrder.getPayStatus())) {
-                log.info("Duplicate payment callback ignored, orderNumber={}", outTradeNo);
-                return;
-            }
-            throw new OrderBusinessException(MessageConstant.ORDER_STATUS_ERROR);
-        }
-
-        Map<String, Object> map = new HashMap<>();
-        map.put("type", 1);
-        map.put("orderId", ordersDB.getId());
-        map.put("content", "Order No: " + outTradeNo);
-        webSocketServer.sendToAllClient(JSON.toJSONString(map));
+        orderPaymentCompletion.complete(outTradeNo);
     }
 
     @Override
