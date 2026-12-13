@@ -120,5 +120,6 @@ sky:
     max-retry-delay-ms: 60000
     consumer-retries: 2
     consumer-retry-delay-ms: 1000
-    metrics-refresh-ms: 5000  baidu:
+    metrics-refresh-ms: 5000
+  baidu:
     ak: your-ak

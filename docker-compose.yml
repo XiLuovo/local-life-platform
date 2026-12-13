@@ -70,6 +70,7 @@ services:
       timeout: 10s
       retries: 15
       start_period: 20s
+
   app:
     build:
       context: .
@@ -86,6 +87,7 @@ services:
       SKY_AUTH_FIXED_LOGIN_CODE: ${SKY_AUTH_FIXED_LOGIN_CODE:-123456}
       SKY_PAY_MOCK_ENABLED: ${SKY_PAY_MOCK_ENABLED:-false}
       SKY_SECKILL_CONSUMER_NAME: ${SKY_SECKILL_CONSUMER_NAME:-compose-consumer}
+      SKY_SECKILL_CONSUMER_CONCURRENCY: ${SKY_SECKILL_CONSUMER_CONCURRENCY:-1}
       SKY_SECKILL_MAX_RETRIES: ${SKY_SECKILL_MAX_RETRIES:-3}
       SKY_SECKILL_RETRY_DELAY_MS: ${SKY_SECKILL_RETRY_DELAY_MS:-2000}
       SKY_SECKILL_CLAIM_IDLE_MS: ${SKY_SECKILL_CLAIM_IDLE_MS:-30000}
@@ -107,6 +109,16 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    depends_on:
+      - app
 
 volumes:
   mysql-data:
