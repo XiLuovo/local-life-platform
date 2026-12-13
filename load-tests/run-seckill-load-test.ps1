@@ -272,8 +272,12 @@ ON DUPLICATE KEY UPDATE
     [void](Invoke-RedisScalar @(
         "DEL",
         "seckill:stock:$VoucherId",
-        "seckill:order:$VoucherId"
+        "seckill:order:$VoucherId",
+        "seckill:activity:$VoucherId"
     ))
+    [void](Invoke-RedisScalar @("SET", "seckill:stock:$VoucherId", [string]$Stock))
+    $activity = Invoke-MySqlScalar "SELECT CONCAT(DATE_FORMAT(begin_time, '%Y-%m-%dT%H:%i:%s'), '|', DATE_FORMAT(end_time, '%Y-%m-%dT%H:%i:%s')) FROM tb_seckill_voucher WHERE voucher_id=$VoucherId"
+    [void](Invoke-RedisScalar @("SET", "seckill:activity:$VoucherId", $activity))
 }
 
 function Wait-ScenarioDrained {

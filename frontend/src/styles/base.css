@@ -1,0 +1,80 @@
+:root {
+  font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #172033;
+  background: #f5f6f8;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  --brand: #ff6433;
+  --brand-dark: #e94d1d;
+  --brand-soft: #fff0e9;
+  --ink: #172033;
+  --muted: #6f7888;
+  --line: #e9ebef;
+  --surface: #ffffff;
+  --surface-soft: #f7f8fa;
+  --success: #14a26a;
+  --warning: #f0a020;
+  --danger: #db3a34;
+  --shadow: 0 10px 32px rgba(27, 35, 52, 0.08);
+}
+
+* { box-sizing: border-box; }
+html { min-width: 320px; background: #f5f6f8; }
+body { margin: 0; min-width: 320px; min-height: 100vh; }
+button, input, textarea, select { font: inherit; }
+button { cursor: pointer; }
+a { color: inherit; text-decoration: none; }
+img { display: block; max-width: 100%; }
+#app { min-height: 100vh; }
+
+.brand-gradient {
+  background: linear-gradient(135deg, #ff7a3d 0%, #ff4f31 55%, #ff315c 100%);
+}
+
+.surface-card {
+  background: var(--surface);
+  border: 1px solid rgba(232, 234, 239, 0.9);
+  border-radius: 20px;
+  box-shadow: 0 8px 24px rgba(32, 40, 55, 0.05);
+}
+
+.section-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 0 14px;
+}
+.section-title h2 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
+.section-title span { color: var(--muted); font-size: 13px; }
+
+.primary-button {
+  min-height: 46px;
+  border: 0;
+  border-radius: 14px;
+  padding: 0 22px;
+  color: #fff;
+  font-weight: 700;
+  background: linear-gradient(135deg, #ff7638, #ff4c31);
+  box-shadow: 0 9px 20px rgba(255, 91, 48, 0.24);
+}
+.primary-button:disabled { opacity: 0.55; cursor: not-allowed; box-shadow: none; }
+
+.ghost-button {
+  min-height: 42px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  padding: 0 16px;
+  color: var(--ink);
+  background: #fff;
+  font-weight: 650;
+}
+
+.empty-state { padding: 52px 20px; text-align: center; color: var(--muted); }
+.empty-state strong { display: block; color: var(--ink); font-size: 17px; margin-bottom: 7px; }
+
+.image-fallback { background: linear-gradient(135deg, #ffe8db, #fff7ed); color: var(--brand); }
+
+@media (max-width: 700px) {
+  .el-message { min-width: 280px !important; width: calc(100% - 32px) !important; }
+}
