@@ -33,6 +33,14 @@ export const options = {
   thresholds: {
     seckill_http_success: ['rate==1'],
     seckill_classified: ['rate==1'],
+    // Closed-model burst latency is noisy by nature, so these default to
+    // lenient values and act as a coarse regression tripwire only. The real
+    // latency gate lives in seckill-capacity.js, which holds a fixed arrival
+    // rate and therefore produces comparable numbers across runs.
+    seckill_request_duration: [
+      `p(95)<${Number.parseInt(__ENV.P95_LIMIT_MS || '2000', 10)}`,
+      `p(99)<${Number.parseInt(__ENV.P99_LIMIT_MS || '5000', 10)}`,
+    ],
   },
 };
 
@@ -136,7 +144,9 @@ export default function (data) {
   }
 
   const httpSuccess = response.status === 200;
-  const hasOrderId = /"data"\s*:\s*\d+/.test(response.body || '');
+  // orderId crosses the API boundary as a string to stay inside the JavaScript
+  // safe-integer range, so accept either JSON form here.
+  const hasOrderId = /"data"\s*:\s*"?\d+"?/.test(response.body || '');
   const accepted = httpSuccess && payload.code === 1 && hasOrderId;
   const outOfStock = httpSuccess && payload.code === 0 && payload.msg === 'Out of stock';
   const classified = accepted || outOfStock;
