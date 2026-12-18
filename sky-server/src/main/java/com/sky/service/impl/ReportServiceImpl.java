@@ -2,6 +2,7 @@ package com.sky.service.impl;
 
 import com.sky.service.ReportService;
 import com.sky.dto.GoodsSalesDTO;
+import com.sky.exception.BaseException;
 import com.sky.entity.Orders;
 import com.sky.mapper.OrderMapper;
 import com.sky.mapper.UserMapper;
@@ -47,6 +48,7 @@ public class ReportServiceImpl implements ReportService {
      * @return
      */
     public TurnoverReportVO getTurnoverStatistics(LocalDate begin, LocalDate end) {
+        validateDateRange(begin, end);
         //当前集合用于存放从begin到end范围内的每天的日期
         List<LocalDate> dateList = new ArrayList<>();
 
@@ -91,6 +93,7 @@ public class ReportServiceImpl implements ReportService {
      * @return
      */
     public UserReportVO getUserStatistics(LocalDate begin, LocalDate end) {
+        validateDateRange(begin, end);
         //存放从begin到end之间的每天对应的日期
         List<LocalDate> dateList = new ArrayList<>();
 
@@ -140,6 +143,7 @@ public class ReportServiceImpl implements ReportService {
      * @return
      */
     public OrderReportVO getOrderStatistics(LocalDate begin, LocalDate end) {
+        validateDateRange(begin, end);
         //存放从begin到end之间的每天对应的日期
         List<LocalDate> dateList = new ArrayList<>();
 
@@ -191,6 +195,12 @@ public class ReportServiceImpl implements ReportService {
                 .build();
     }
 
+    private static void validateDateRange(LocalDate begin, LocalDate end) {
+        if (begin == null || end == null || begin.isAfter(end)) {
+            throw new BaseException("统计日期范围无效：开始日期和结束日期必填，且开始日期不能晚于结束日期");
+        }
+    }
+
     /**
      * 根据条件统计订单数量
      * @param begin
@@ -214,6 +224,7 @@ public class ReportServiceImpl implements ReportService {
      * @return
      */
     public SalesTop10ReportVO getSalesTop10(LocalDate begin, LocalDate end) {
+        validateDateRange(begin, end);
         LocalDateTime beginTime = LocalDateTime.of(begin, LocalTime.MIN);
         LocalDateTime endTime = LocalDateTime.of(end, LocalTime.MAX);
 
