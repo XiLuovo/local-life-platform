@@ -23,6 +23,7 @@ import java.io.InputStream;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -32,6 +33,7 @@ import java.util.stream.Collectors;
 @Service
 @Slf4j
 public class ReportServiceImpl implements ReportService {
+    private static final long MAX_REPORT_DAYS = 366;
 
     @Autowired
     private OrderMapper orderMapper;
@@ -198,6 +200,10 @@ public class ReportServiceImpl implements ReportService {
     private static void validateDateRange(LocalDate begin, LocalDate end) {
         if (begin == null || end == null || begin.isAfter(end)) {
             throw new BaseException("统计日期范围无效：开始日期和结束日期必填，且开始日期不能晚于结束日期");
+        }
+        long days = ChronoUnit.DAYS.between(begin, end) + 1;
+        if (days > MAX_REPORT_DAYS) {
+            throw new BaseException("统计日期范围无效，最多查询" + MAX_REPORT_DAYS + "天");
         }
     }
 

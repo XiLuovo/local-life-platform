@@ -11,9 +11,14 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.util.Collections;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class ReportServiceImplTest {
@@ -74,5 +79,34 @@ class ReportServiceImplTest {
                 .isInstanceOf(BaseException.class);
 
         verifyNoInteractions(orderMapper, userMapper, workspaceService);
+    }
+
+    @Test
+    void statisticsRejectDateRangesLongerThan366Days() {
+        LocalDate begin = LocalDate.of(2023, 1, 1);
+        LocalDate end = LocalDate.of(2024, 1, 2);
+
+        assertThatThrownBy(() -> reportService.getTurnoverStatistics(begin, end))
+                .isInstanceOf(BaseException.class);
+        assertThatThrownBy(() -> reportService.getUserStatistics(begin, end))
+                .isInstanceOf(BaseException.class);
+        assertThatThrownBy(() -> reportService.getOrderStatistics(begin, end))
+                .isInstanceOf(BaseException.class);
+        assertThatThrownBy(() -> reportService.getSalesTop10(begin, end))
+                .isInstanceOf(BaseException.class);
+
+        verifyNoInteractions(orderMapper, userMapper, workspaceService);
+    }
+
+    @Test
+    void salesTop10Allows366DayInclusiveRange() {
+        LocalDate begin = LocalDate.of(2023, 1, 1);
+        LocalDate end = LocalDate.of(2024, 1, 1);
+        when(orderMapper.getSalesTop10(
+                LocalDateTime.of(begin, LocalTime.MIN),
+                LocalDateTime.of(end, LocalTime.MAX)))
+                .thenReturn(Collections.emptyList());
+
+        assertThat(reportService.getSalesTop10(begin, end).getNameList()).isEmpty();
     }
 }
