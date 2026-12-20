@@ -67,9 +67,9 @@ public class ReportServiceImpl implements ReportService {
         for (LocalDate date : dateList) {
             //查询date日期对应的营业额数据，营业额是指：状态为“已完成”的订单金额合计
             LocalDateTime beginTime = LocalDateTime.of(date, LocalTime.MIN);
-            LocalDateTime endTime = LocalDateTime.of(date, LocalTime.MAX);
+            LocalDateTime endTime = date.plusDays(1).atStartOfDay();
 
-            // select sum(amount) from orders where order_time > beginTime and order_time < endTime and status = 5
+            // select sum(amount) from orders where order_time >= beginTime and order_time < endTime and status = 5
             Map map = new HashMap();
             map.put("begin", beginTime);
             map.put("end", endTime);
@@ -106,14 +106,14 @@ public class ReportServiceImpl implements ReportService {
             dateList.add(begin);
         }
 
-        //存放每天的新增用户数量 select count(id) from user where create_time < ? and create_time > ?
+        //存放每天的新增用户数量 select count(id) from user where create_time < ? and create_time >= ?
         List<Integer> newUserList = new ArrayList<>();
         //存放每天的总用户数量 select count(id) from user where create_time < ?
         List<Integer> totalUserList = new ArrayList<>();
 
         for (LocalDate date : dateList) {
             LocalDateTime beginTime = LocalDateTime.of(date, LocalTime.MIN);
-            LocalDateTime endTime = LocalDateTime.of(date, LocalTime.MAX);
+            LocalDateTime endTime = date.plusDays(1).atStartOfDay();
 
             Map map = new HashMap();
             map.put("end", endTime);
@@ -163,12 +163,12 @@ public class ReportServiceImpl implements ReportService {
 
         //遍历dateList集合，查询每天的有效订单数和订单总数
         for (LocalDate date : dateList) {
-            //查询每天的订单总数 select count(id) from orders where order_time > ? and order_time < ?
+            //查询每天的订单总数 select count(id) from orders where order_time >= ? and order_time < ?
             LocalDateTime beginTime = LocalDateTime.of(date, LocalTime.MIN);
-            LocalDateTime endTime = LocalDateTime.of(date, LocalTime.MAX);
+            LocalDateTime endTime = date.plusDays(1).atStartOfDay();
             Integer orderCount = getOrderCount(beginTime, endTime, null);
 
-            //查询每天的有效订单数 select count(id) from orders where order_time > ? and order_time < ? and status = 5
+            //查询每天的有效订单数 select count(id) from orders where order_time >= ? and order_time < ? and status = 5
             Integer validOrderCount = getOrderCount(beginTime, endTime, Orders.COMPLETED);
 
             orderCountList.add(orderCount);
@@ -201,6 +201,9 @@ public class ReportServiceImpl implements ReportService {
         if (begin == null || end == null || begin.isAfter(end)) {
             throw new BaseException("统计日期范围无效：开始日期和结束日期必填，且开始日期不能晚于结束日期");
         }
+        if (end.equals(LocalDate.MAX)) {
+            throw new BaseException("统计日期范围无效：结束日期无法计算次日");
+        }
         long days = ChronoUnit.DAYS.between(begin, end) + 1;
         if (days > MAX_REPORT_DAYS) {
             throw new BaseException("统计日期范围无效，最多查询" + MAX_REPORT_DAYS + "天");
@@ -232,7 +235,7 @@ public class ReportServiceImpl implements ReportService {
     public SalesTop10ReportVO getSalesTop10(LocalDate begin, LocalDate end) {
         validateDateRange(begin, end);
         LocalDateTime beginTime = LocalDateTime.of(begin, LocalTime.MIN);
-        LocalDateTime endTime = LocalDateTime.of(end, LocalTime.MAX);
+        LocalDateTime endTime = end.plusDays(1).atStartOfDay();
 
         List<GoodsSalesDTO> salesTop10 = orderMapper.getSalesTop10(beginTime, endTime);
         List<String> names = salesTop10.stream().map(GoodsSalesDTO::getName).collect(Collectors.toList());
@@ -259,7 +262,7 @@ public class ReportServiceImpl implements ReportService {
         LocalDate dateEnd = LocalDate.now().minusDays(1);
 
         //查询概览数据
-        BusinessDataVO businessDataVO = workspaceService.getBusinessData(LocalDateTime.of(dateBegin, LocalTime.MIN), LocalDateTime.of(dateEnd, LocalTime.MAX));
+        BusinessDataVO businessDataVO = workspaceService.getBusinessData(LocalDateTime.of(dateBegin, LocalTime.MIN), dateEnd.plusDays(1).atStartOfDay());
 
         //2. 通过POI将数据写入到Excel文件中
         InputStream in = this.getClass().getClassLoader().getResourceAsStream("template/运营数据报表模板.xlsx");
@@ -289,7 +292,7 @@ public class ReportServiceImpl implements ReportService {
             for (int i = 0; i < 30; i++) {
                 LocalDate date = dateBegin.plusDays(i);
                 //查询某一天的营业数据
-                BusinessDataVO businessData = workspaceService.getBusinessData(LocalDateTime.of(date, LocalTime.MIN), LocalDateTime.of(date, LocalTime.MAX));
+                BusinessDataVO businessData = workspaceService.getBusinessData(LocalDateTime.of(date, LocalTime.MIN), date.plusDays(1).atStartOfDay());
 
                 //获得某一行
                 row = sheet.getRow(7 + i);

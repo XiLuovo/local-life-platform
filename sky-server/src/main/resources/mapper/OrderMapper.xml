@@ -105,7 +105,7 @@
         select sum(amount) from orders
         <where>
             <if test="begin != null">
-                and order_time &gt; #{begin}
+                and order_time &gt;= #{begin}
             </if>
             <if test="end != null">
                 and order_time &lt; #{end}
@@ -120,7 +120,7 @@
         select count(id) from orders
         <where>
             <if test="begin != null">
-                and order_time &gt; #{begin}
+                and order_time &gt;= #{begin}
             </if>
             <if test="end != null">
                 and order_time &lt; #{end}
@@ -136,7 +136,7 @@
         from order_detail od,orders o
         where od.order_id = o.id and o.status = 5
         <if test="begin != null">
-            and o.order_time &gt; #{begin}
+            and o.order_time &gt;= #{begin}
         </if>
         <if test="end != null">
             and o.order_time &lt; #{end}
