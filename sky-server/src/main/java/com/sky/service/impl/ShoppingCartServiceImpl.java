@@ -1,10 +1,12 @@
 package com.sky.service.impl;
 
+import com.sky.constant.MessageConstant;
 import com.sky.context.BaseContext;
 import com.sky.dto.ShoppingCartDTO;
 import com.sky.entity.Dish;
 import com.sky.entity.Setmeal;
 import com.sky.entity.ShoppingCart;
+import com.sky.exception.ShoppingCartBusinessException;
 import com.sky.mapper.DishMapper;
 import com.sky.mapper.SetmealMapper;
 import com.sky.mapper.ShoppingCartMapper;
@@ -34,6 +36,7 @@ public class ShoppingCartServiceImpl implements ShoppingCartService {
      * @param shoppingCartDTO
      */
     public void addShoppingCart(ShoppingCartDTO shoppingCartDTO) {
+        validateProduct(shoppingCartDTO);
         //判断当前加入到购物车中的商品是否已经存在了
         ShoppingCart shoppingCart = new ShoppingCart();
         BeanUtils.copyProperties(shoppingCartDTO,shoppingCart);
@@ -99,6 +102,7 @@ public class ShoppingCartServiceImpl implements ShoppingCartService {
      * @param shoppingCartDTO
      */
     public void subShoppingCart(ShoppingCartDTO shoppingCartDTO) {
+        validateProduct(shoppingCartDTO);
         ShoppingCart shoppingCart = new ShoppingCart();
         BeanUtils.copyProperties(shoppingCartDTO,shoppingCart);
         //设置查询条件，查询当前登录用户的购物车数据
@@ -118,6 +122,18 @@ public class ShoppingCartServiceImpl implements ShoppingCartService {
                 shoppingCart.setNumber(shoppingCart.getNumber() - 1);
                 shoppingCartMapper.updateNumberById(shoppingCart);
             }
+        }
+    }
+
+    private static void validateProduct(ShoppingCartDTO shoppingCartDTO) {
+        if (shoppingCartDTO == null) {
+            throw new ShoppingCartBusinessException(MessageConstant.SHOPPING_CART_ITEM_INVALID);
+        }
+
+        boolean hasDishId = shoppingCartDTO.getDishId() != null;
+        boolean hasSetmealId = shoppingCartDTO.getSetmealId() != null;
+        if (hasDishId == hasSetmealId) {
+            throw new ShoppingCartBusinessException(MessageConstant.SHOPPING_CART_ITEM_INVALID);
         }
     }
 }
