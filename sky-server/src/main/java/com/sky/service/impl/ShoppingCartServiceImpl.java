@@ -1,6 +1,7 @@
 package com.sky.service.impl;
 
 import com.sky.constant.MessageConstant;
+import com.sky.constant.StatusConstant;
 import com.sky.context.BaseContext;
 import com.sky.dto.ShoppingCartDTO;
 import com.sky.entity.Dish;
@@ -37,40 +38,41 @@ public class ShoppingCartServiceImpl implements ShoppingCartService {
      */
     public void addShoppingCart(ShoppingCartDTO shoppingCartDTO) {
         validateProduct(shoppingCartDTO);
-        //判断当前加入到购物车中的商品是否已经存在了
         ShoppingCart shoppingCart = new ShoppingCart();
-        BeanUtils.copyProperties(shoppingCartDTO,shoppingCart);
-        Long userId = BaseContext.getCurrentId();
-        shoppingCart.setUserId(userId);
+        BeanUtils.copyProperties(shoppingCartDTO, shoppingCart);
+        shoppingCart.setUserId(BaseContext.getCurrentId());
+        // 已在购物车中的商品也可能停售，加量前同样需要检查。
+        fillAvailableProductDetails(shoppingCart);
 
         List<ShoppingCart> list = shoppingCartMapper.list(shoppingCart);
-
-        //如果已经存在了，只需要将数量加一
-        if(list != null && list.size() > 0){
+        if (list != null && !list.isEmpty()) {
             ShoppingCart cart = list.get(0);
-            cart.setNumber(cart.getNumber() + 1);//update shopping_cart set number = ? where id = ?
+            cart.setNumber(cart.getNumber() + 1);
             shoppingCartMapper.updateNumberById(cart);
-        }else {
-            //如果不存在，需要插入一条购物车数据
-            //判断本次添加到购物车的是菜品还是套餐
-            Long dishId = shoppingCartDTO.getDishId();
-            if(dishId != null){
-                //本次添加到购物车的是菜品
-                Dish dish = dishMapper.getById(dishId);
-                shoppingCart.setName(dish.getName());
-                shoppingCart.setImage(dish.getImage());
-                shoppingCart.setAmount(dish.getPrice());
-            }else{
-                //本次添加到购物车的是套餐
-                Long setmealId = shoppingCartDTO.getSetmealId();
-                Setmeal setmeal = setmealMapper.getById(setmealId);
-                shoppingCart.setName(setmeal.getName());
-                shoppingCart.setImage(setmeal.getImage());
-                shoppingCart.setAmount(setmeal.getPrice());
-            }
+        } else {
             shoppingCart.setNumber(1);
             shoppingCart.setCreateTime(LocalDateTime.now());
             shoppingCartMapper.insert(shoppingCart);
+        }
+    }
+
+    private void fillAvailableProductDetails(ShoppingCart cart) {
+        if (cart.getDishId() != null) {
+            Dish dish = dishMapper.getById(cart.getDishId());
+            if (dish == null || !StatusConstant.ENABLE.equals(dish.getStatus())) {
+                throw new ShoppingCartBusinessException(MessageConstant.SHOPPING_CART_ITEM_UNAVAILABLE);
+            }
+            cart.setName(dish.getName());
+            cart.setImage(dish.getImage());
+            cart.setAmount(dish.getPrice());
+        } else {
+            Setmeal setmeal = setmealMapper.getById(cart.getSetmealId());
+            if (setmeal == null || !StatusConstant.ENABLE.equals(setmeal.getStatus())) {
+                throw new ShoppingCartBusinessException(MessageConstant.SHOPPING_CART_ITEM_UNAVAILABLE);
+            }
+            cart.setName(setmeal.getName());
+            cart.setImage(setmeal.getImage());
+            cart.setAmount(setmeal.getPrice());
         }
     }
 
