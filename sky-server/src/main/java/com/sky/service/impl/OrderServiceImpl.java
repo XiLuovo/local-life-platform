@@ -308,6 +308,9 @@ public class OrderServiceImpl implements OrderService {
         Long userId = BaseContext.getCurrentId();
         getRequiredUserOrder(id);
         List<OrderDetail> orderDetailList = orderDetailMapper.getByOrderId(id);
+        if (CollectionUtils.isEmpty(orderDetailList)) {
+            throw new OrderBusinessException("订单没有商品明细，无法再来一单");
+        }
 
         List<ShoppingCart> shoppingCartList = orderDetailList.stream().map(item -> {
             ShoppingCart shoppingCart = new ShoppingCart();

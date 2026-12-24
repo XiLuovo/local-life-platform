@@ -23,6 +23,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -32,6 +34,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -169,6 +172,33 @@ class OrderServiceImplTest {
 
         verify(orderDetailMapper, never()).getByOrderId(anyLong());
         verify(shoppingCartMapper, never()).insertBatch(any());
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    void repetitionRejectsOrdersWithoutDetails(List<OrderDetail> details) {
+        when(orderMapper.getByIdAndUserId(20L, CURRENT_USER_ID)).thenReturn(Orders.builder().id(20L).build());
+        when(orderDetailMapper.getByOrderId(20L)).thenReturn(details);
+
+        assertThatThrownBy(() -> orderService.repetition(20L))
+                .isInstanceOf(OrderBusinessException.class)
+                .hasMessage("订单没有商品明细，无法再来一单");
+
+        verify(shoppingCartMapper, never()).insertBatch(any());
+    }
+
+    @Test
+    void repetitionAddsExistingDetailsToTheCurrentUsersCart() {
+        when(orderMapper.getByIdAndUserId(20L, CURRENT_USER_ID)).thenReturn(Orders.builder().id(20L).build());
+        OrderDetail detail = OrderDetail.builder().id(9L).dishId(101L).number(2).build();
+        when(orderDetailMapper.getByOrderId(20L)).thenReturn(Collections.singletonList(detail));
+
+        orderService.repetition(20L);
+
+        verify(shoppingCartMapper).insertBatch(argThat(items -> items.size() == 1
+                && CURRENT_USER_ID.equals(items.get(0).getUserId())
+                && Long.valueOf(101L).equals(items.get(0).getDishId())
+                && items.get(0).getNumber() == 2));
     }
 
     @Test
