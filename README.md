@@ -1,61 +1,59 @@
-# Local Life Platform
+# 本地生活平台
 
-[中文 README](README_CN.md)
+## 项目简介
 
-## Project Overview
+这是一个基于 Spring Boot 的本地生活平台后端，提供外卖下单、商家管理、门店发现、优惠券营销、点评社交与秒杀下单等功能。
 
-This internship-oriented Spring Boot backend combines take-out ordering, merchant management, store discovery, voucher marketing, social interaction, and a production-minded seckill pipeline in one local life platform.
+项目提供容器化集成测试、可复现 k6 压测、低基数 Prometheus 指标、Docker Compose 环境与 Java 8 持续集成配置。
 
-The project emphasizes evidence-backed engineering rather than feature count: the high-concurrency path is covered by containerized integration tests, a reproducible k6 benchmark, low-cardinality Prometheus metrics, Docker Compose, and Java 8 CI.
+## 项目速览
 
-## At a Glance
-
-| Area | Implementation and evidence |
+| 维度 | 主要实现 |
 | --- | --- |
-| Runtime | Java 8, Spring Boot 2.7.3, Maven multi-module build |
-| Data | MySQL 8, Redis 7, MyBatis, Redis Lua, Redis Stream |
-| Seckill reliability | Atomic admission, asynchronous persistence, bounded retries, `XPENDING` + `XCLAIM` recovery, idempotent finalization, and DLQ review |
-| Verification | JUnit 5, Mockito, Testcontainers, k6, Docker Compose, and GitHub Actions |
-| Observability | Micrometer timers/counters/gauges exposed through a loopback-restricted Prometheus management endpoint |
+| 运行时 | Java 8、Spring Boot 2.7.3、Maven 多模块构建 |
+| 数据层 | MySQL 8、Redis 7、MyBatis、Redis Lua、Redis Stream |
+| 秒杀可靠性 | 原子准入、异步落库、有限重试、`XPENDING + XCLAIM` 接管、幂等终结和 DLQ 人工复核 |
+| 质量保障 | JUnit 5、Mockito、Testcontainers、k6、Docker Compose、GitHub Actions |
+| 可观测性 | Micrometer Counter/Timer/Gauge，通过仅限回环地址访问的管理端口暴露 Prometheus 指标 |
 
-### Verified Seckill Benchmark
+### 已验证的秒杀压测
 
-The committed [load-test report](docs/performance/seckill-load-test.md) records the following local, single-machine Docker results. Seckill req/s measures Redis Lua admission plus Stream publishing; MySQL persistence is asynchronous and reported separately as drain time.
+仓库内的[秒杀压测报告](docs/performance/seckill-load-test.md)记录了以下本机单节点 Docker 实测结果。秒杀 req/s 只计算 Redis Lua 准入和 Stream 投递；MySQL 异步落库耗时单独通过 drain time 展示。
 
-| Concurrent users | Initial stock | Accepted / sold out | Seckill req/s | P95 | Async drain | Cross-store checks |
+| 并发用户 | 初始库存 | 成功 / 售罄 | 秒杀 req/s | P95 | 异步清空耗时 | 跨存储校验 |
 | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
 | 100 | 50 | 50 / 50 | 666.67 | 128.52 ms | 1.78 s | PASS |
 | 500 | 250 | 250 / 250 | 998.00 | 267.97 ms | 2.92 s | PASS |
-| 1,000 | 500 | 500 / 500 | 1,098.90 | 118.72 ms | 8.20 s | PASS |
+| 1000 | 500 | 500 / 500 | 1098.90 | 118.72 ms | 8.20 s | PASS |
 
-These figures are reproducibility evidence for the stated environment, not production-capacity claims. Every scenario verified MySQL orders and stock, Redis stock and buyer qualification, Stream pending/lag, and an empty DLQ.
+以上数据为指定环境下的测试结果，不代表生产容量。每个场景都校验了 MySQL 订单与库存、Redis 库存与购买资格、Stream pending/lag 以及空 DLQ。
 
-## Architecture
+## 总体架构
 
 ```mermaid
 flowchart LR
-    Client[User / admin / API client]
+    Client[用户端 / 管理端 / API 客户端]
 
-    subgraph Application[Spring Boot application]
-        Http[REST controllers<br/>JWT interceptors]
-        Business[Take-out, store, social,<br/>and marketing modules]
-        Admission[Seckill admission<br/>interface]
-        Consumer[Voucher-order<br/>Stream consumer]
-        Persistence[MyBatis persistence<br/>adapter]
-        Metrics[Micrometer metrics]
+    subgraph Application[Spring Boot 应用]
+        Http[REST 控制器<br/>JWT 拦截器]
+        Business[外卖、门店、社交<br/>与营销模块]
+        Admission[秒杀准入<br/>interface]
+        Consumer[订单 Stream<br/>消费者]
+        Persistence[MyBatis 持久化<br/>adapter]
+        Metrics[Micrometer 指标]
     end
 
     subgraph Redis[Redis 7]
-        Structures[Cache, Set, ZSet,<br/>BitMap, ID worker]
-        Lua[Atomic admission<br/>Lua implementation]
-        Stream[stream.orders<br/>consumer group g1]
-        Status[Order status and<br/>idempotency keys]
+        Structures[缓存、Set、ZSet<br/>BitMap、ID 生成器]
+        Lua[原子准入<br/>Lua implementation]
+        Stream[stream.orders<br/>消费组 g1]
+        Status[订单状态与<br/>幂等键]
         Dlq[stream.orders.dlq]
     end
 
     MySql[(MySQL 8)]
     Actuator[Actuator<br/>health + prometheus]
-    Prometheus[Prometheus scraper]
+    Prometheus[Prometheus 采集端]
 
     Client --> Http
     Http --> Business
@@ -77,202 +75,235 @@ flowchart LR
     Actuator --> Prometheus
 ```
 
-The public HTTP interface and the `VoucherOrderService` interface form the synchronous seam. Redis Lua hides atomic admission behind that seam, while the Stream consumer and MyBatis persistence adapter keep database work asynchronous and independently recoverable.
+公开 HTTP interface 与 `VoucherOrderService` interface 构成同步 seam。Redis Lua 将原子准入的 implementation 隐藏在该 seam 之后；Stream 消费者和 MyBatis 持久化 adapter 则让数据库写入保持异步，并可独立重试和恢复。
 
-## Seckill Core Sequence
+## 秒杀核心时序
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Client
-    participant HTTP as Voucher-order HTTP interface
-    participant Admission as Admission implementation
+    actor Client as 客户端
+    participant HTTP as 秒杀 HTTP interface
+    participant Admission as 准入 implementation
     participant DB as MySQL
-    participant Lua as Redis admission Lua
-    participant Stream as stream.orders / group g1
-    participant Consumer as Stream consumer
-    participant Finalizer as Redis finalization Lua
+    participant Lua as Redis 准入 Lua
+    participant Stream as stream.orders / g1
+    participant Consumer as Stream 消费者
+    participant Finalizer as Redis 终结 Lua
     participant DLQ as stream.orders.dlq
     participant Metrics as Micrometer
 
     Client->>HTTP: POST /seckill/{voucherId}
     HTTP->>Admission: seckillVoucher(voucherId)
-    Admission->>DB: Validate voucher and sale window
-    Admission->>Lua: stock + buyer + orderId + status TTL
-    Lua->>Lua: Check stock and one-order-per-user
-    Lua->>Lua: Reserve stock and write PENDING
-    Lua->>Stream: XADD order message
-    Lua-->>Admission: accepted / sold out / duplicate
-    Admission->>Metrics: Record outcome and admission latency
-    Admission-->>Client: Return orderId when accepted
+    Admission->>DB: 校验优惠券与活动时间
+    Admission->>Lua: 库存、用户、订单 ID、状态 TTL
+    Lua->>Lua: 校验库存与一人一单
+    Lua->>Lua: 预扣库存并写入 PENDING
+    Lua->>Stream: XADD 订单消息
+    Lua-->>Admission: 成功 / 售罄 / 重复
+    Admission->>Metrics: 记录结果与准入耗时
+    Admission-->>Client: 准入成功后返回订单 ID
 
-    Stream-->>Consumer: XREADGROUP new or pending record
-    Consumer->>DB: Transactionally check, deduct, and insert
-    alt Order created or exact order already exists
-        Consumer->>Finalizer: Set SUCCESS + XACK + clear retry
-    else Deterministic duplicate or database stock conflict
-        Consumer->>Finalizer: Compensate safely + set FAILED + XACK
-        Finalizer->>DLQ: Write review record once
-    else Exception or uncertain final state
-        loop Bounded retries after retry delay
-            Consumer->>DB: Retry processing
+    Stream-->>Consumer: XREADGROUP 新消息或 pending 消息
+    Consumer->>DB: 事务校验、扣库存并写入订单
+    alt 创建成功或同一订单已存在
+        Consumer->>Finalizer: 写 SUCCESS + XACK + 清理重试键
+    else 明确的重复订单或数据库库存冲突
+        Consumer->>Finalizer: 安全补偿 + 写 FAILED + XACK
+        Finalizer->>DLQ: 幂等写入复核记录
+    else 异常或最终状态不确定
+        loop 按重试间隔进行有限重试
+            Consumer->>DB: 再次处理
         end
-        Consumer->>DB: Recheck final database state
-        alt Exact order is confirmed
-            Consumer->>Finalizer: Set SUCCESS + XACK
-        else Outcome remains uncertain
-            Consumer->>Finalizer: Keep reservation + set FAILED + XACK
-            Finalizer->>DLQ: Write manual-review record once
+        Consumer->>DB: 重查数据库最终状态
+        alt 确认同一订单已落库
+            Consumer->>Finalizer: 写 SUCCESS + XACK
+        else 结果仍不确定
+            Consumer->>Finalizer: 保留资格 + 写 FAILED + XACK
+            Finalizer->>DLQ: 幂等写入人工复核记录
         end
     end
-    Note over Stream,Consumer: Another instance claims stale records with XPENDING + XCLAIM
-    Note over Consumer,DLQ: Malformed records are idempotently moved to the DLQ and acknowledged
-    Consumer->>Metrics: Record processing, retry, claim, and DLQ outcomes
+    Note over Stream,Consumer: 其他实例通过 XPENDING + XCLAIM 接管陈旧消息
+    Note over Consumer,DLQ: 格式错误消息会幂等写入 DLQ 并确认
+    Consumer->>Metrics: 记录处理、重试、接管与 DLQ 结果
     Client->>HTTP: GET /{orderId}/status
     HTTP-->>Client: PENDING / SUCCESS / FAILED
 ```
 
-## Engineering Highlights
+## 秒杀处理机制
 
-- Redis Lua atomically checks stock and duplicate purchase, reserves qualification, records `PENDING`, and publishes the Stream message.
-- The Redis Stream consumer persists orders through a transaction, delays bounded retries, and lets another JVM recover stale messages with `XPENDING + XCLAIM`.
-- Success, failure, acknowledgement, retry cleanup, DLQ writes, and deterministic compensation are finalized idempotently by Lua scripts.
-- Uncertain database outcomes are not blindly compensated: the reservation is retained and the record is routed to manual review to avoid overselling.
-- Testcontainers exercises the public HTTP flow against isolated MySQL 8 and Redis 7 instances, including success, duplicate rejection, manual review, `XCLAIM`, and finalization idempotency.
-- k6 scenarios and automated consistency checks make throughput, latency, asynchronous drain time, and Redis/MySQL/Stream invariants reproducible.
+- Redis Lua 原子完成库存校验、一人一单、资格预扣、`PENDING` 状态记录与 Stream 投递。
+- Redis Stream 消费者在事务中落库，通过延迟有限重试避免 pending 热循环，并允许其他 JVM 使用 `XPENDING + XCLAIM` 接管陈旧消息。
+- 成功、失败、消息确认、重试键清理、DLQ 写入和确定性补偿由 Lua 幂等终结，避免重复消费造成二次副作用。
+- 数据库最终状态不确定时不盲目回补库存，而是保留资格并进入人工复核，避免错误补偿导致超卖。
+- Testcontainers 通过公开 HTTP 流程验证 MySQL 8 与 Redis 7 上的成功下单、重复拒绝、人工复核、`XCLAIM` 和终结幂等。
+- k6 场景及自动一致性校验让吞吐、延迟、异步清空耗时以及 Redis/MySQL/Stream 不变量可复现。
 
-## Module Structure
+## 模块结构
 
-- `sky-common`: shared constants, exceptions, JWT, utils
-- `sky-pojo`: entities, DTOs, VOs
-- `sky-server`: controllers, services, mappers, configuration, resources
+- `sky-common`：公共常量、异常、JWT、工具类
+- `sky-pojo`：实体类、DTO、VO
+- `sky-server`：控制器、业务逻辑、Mapper、配置、资源文件
 
-## Core Business Capabilities
+## 核心功能
 
-### User Side
+### 用户端
 
-- phone verification code login with JWT
-- browse stores and store types
-- view vouchers and seckill vouchers
-- place take-out orders
-- publish blogs, like blogs, follow users
-- daily sign-in and consecutive sign-in count
+- 手机验证码登录 + JWT
+- 门店和门店分类浏览
+- 优惠券和秒杀券查看
+- 外卖下单和支付
+- 博客发布、点赞、关注
+- 每日签到和连续签到统计
 
-### Admin Side
+### 管理端
 
-- employee login and management
-- category, dish, and setmeal management
-- order management and reports
-- normal voucher creation
-- seckill voucher creation
+- 员工登录和管理
+- 分类、菜品、套餐管理
+- 订单管理和报表统计
+- 普通优惠券创建
+- 秒杀优惠券创建
 
-## Platform Technical Highlights
+## 技术实现
 
-- JWT-based user and admin authentication
-- Redis cache for store detail queries
-- Redis BitMap for daily sign-in
-- Redis Set for follow relationships
-- Redis ZSet for blog likes and feed push
-- Redis ID worker for distributed-style order ids
-- Redis Lua for atomic seckill qualification
-- Redis Stream for asynchronous voucher order creation with bounded retries, `XCLAIM` recovery, and DLQ handling
-- Reproducible k6 load testing at 100, 500, and 1,000 concurrent users with automated MySQL, Redis, and Redis Stream consistency checks ([report](docs/performance/seckill-load-test.md))
-- Micrometer + Prometheus observability for admission outcomes, asynchronous processing, retries, claims, pending messages, and DLQ state
-- Lua scripts for atomic order status transitions, acknowledgements, and idempotent compensation
-- WebSocket-based order reminder notifications
-- mock payment fallback for phone-login users without WeChat `openid`
+- JWT 鉴权
+- Redis 门店缓存
+- Redis BitMap 签到
+- Redis Set 关注关系
+- Redis ZSet 点赞和动态流
+- Redis Lua 原子抢券
+- Redis Stream 异步秒杀下单，支持有限重试、`XCLAIM` 故障接管和 DLQ
+- 使用 k6 复现 100、500、1000 并发秒杀，并自动校验 MySQL、Redis 与 Redis Stream 一致性（[压测报告](docs/performance/seckill-load-test.md)）
+- 使用 Micrometer + Prometheus 监控准入结果、异步落库、重试、消息接管、pending 和 DLQ
+- Lua 原子维护订单状态、消息确认与失败补偿，避免重复消费和错误回补
+- WebSocket 订单提醒
+- Mock 支付兜底
 
-## New Integration Areas
+## 业务扩展
 
-Compared with a basic take-out system, this version adds:
+相比基础外卖系统，这个版本增加了：
 
-- store domain: `tb_shop`, `tb_shop_type`
-- marketing domain: `tb_voucher`, `tb_seckill_voucher`, `tb_voucher_order`
-- social domain: `tb_blog`, `tb_follow`
-- phone-code login replacing WeChat-only user login as the main demo path
+- 门店模块：`tb_shop`、`tb_shop_type`
+- 营销模块：`tb_voucher`、`tb_seckill_voucher`、`tb_voucher_order`
+- 社交模块：`tb_blog`、`tb_follow`
 
-## Environment
+## 环境要求
 
-Current local defaults are defined in `sky-server/src/main/resources/application-dev.yml`.
+- MySQL：`localhost:3306/sky_take_out`
+- Redis：`localhost:6379`，数据库 `10`
+- 服务端口：`8080`
+- 管理端口：`127.0.0.1:8081`（仅启用 `health` 和 `prometheus`；非 Docker 启动默认只监听本机回环地址）
 
-For GitHub, the real `application-dev.yml` is ignored because it may contain local passwords, payment keys, and certificate paths. Copy `sky-server/src/main/resources/application-dev.example.yml` to `sky-server/src/main/resources/application-dev.yml`, then fill in your own local values.
+## 配置说明
 
-- MySQL: `localhost:3306/sky_take_out`
-- Redis: `localhost:6379`, database `10`
-- Server port: `8080`
-- Management port: `127.0.0.1:8081` (`health` and `prometheus` only; non-Docker runs bind to loopback by default)
+本地真实配置文件是 `sky-server/src/main/resources/application-dev.yml`，仓库里保留的是模板文件 `application-dev.example.yml`。
 
-## Database Preparation
+你可以复制模板后填写自己的本地配置：
 
-The repository includes the complete base, marketing, and social schema. Import them in this order:
+```text
+sky-server/src/main/resources/application-dev.example.yml
+-> sky-server/src/main/resources/application-dev.yml
+```
 
-1. [00-sky_take_out_base.sql](sky-server/src/main/resources/db/00-sky_take_out_base.sql)
-2. [sky_take_out_local_life.sql](sky-server/src/main/resources/db/sky_take_out_local_life.sql)
-3. [sky_take_out_social.sql](sky-server/src/main/resources/db/sky_take_out_social.sql)
+JWT 密钥不再提供不安全的默认值，请在本地配置文件或环境变量中显式设置。仅本地联调时，可设置固定验证码：
 
-## One-command Docker Startup
+```powershell
+$env:SKY_JWT_ADMIN_SECRET="至少32位随机字符串"
+$env:SKY_JWT_USER_SECRET="另一段至少32位随机字符串"
+$env:SKY_AUTH_FIXED_LOGIN_CODE="123456"
+```
+
+验证码和 JWT 不会写入应用日志。
+
+## 数据库初始化
+
+仓库已经包含完整的基础表、营销表和社交表脚本，建议顺序：
+
+1. 导入 `00-sky_take_out_base.sql`
+2. 导入 `sky_take_out_local_life.sql`
+3. 导入 `sky_take_out_social.sql`
+
+对应文件：
+
+- [00-sky_take_out_base.sql](sky-server/src/main/resources/db/00-sky_take_out_base.sql)
+- [sky_take_out_local_life.sql](sky-server/src/main/resources/db/sky_take_out_local_life.sql)
+- [sky_take_out_social.sql](sky-server/src/main/resources/db/sky_take_out_social.sql)
+
+## Docker 一键启动
 
 ```powershell
 Copy-Item .env.example .env
 docker compose up --build -d
 ```
 
-The application is available at `http://localhost:8080`, with Knife4j at `http://localhost:8080/doc.html`. Docker publishes the management port on loopback only: health is at `http://localhost:18081/actuator/health` and Prometheus metrics are at `http://localhost:18081/actuator/prometheus`.
+启动后：
 
-To reset the database and rerun all initialization scripts:
+- 服务：`http://localhost:8080`
+- Knife4j：`http://localhost:8080/doc.html`
+- 健康检查：`http://localhost:18081/actuator/health`
+- Prometheus 指标：`http://localhost:18081/actuator/prometheus`
+- MySQL：`localhost:13306/sky_take_out`
+- Redis：`localhost:16379`
+
+查看状态和日志：
+
+```powershell
+docker compose ps
+docker compose logs -f app
+```
+
+如需重新执行初始化 SQL：
 
 ```powershell
 docker compose down -v
 docker compose up --build -d
 ```
 
-## Run
+## 启动方式
 
-From the project root:
-
-```bash
+```powershell
 mvn -pl sky-server -am spring-boot:run
 ```
 
-Compile verification:
+编译检查：
 
-```bash
+```powershell
 mvn -q -pl sky-server -am -DskipTests compile
 ```
 
-Automated tests:
+自动化测试：
 
-```bash
+```powershell
 mvn -B -ntp test
 ```
 
-Docker must be available because the seckill integration suite starts isolated MySQL 8 and Redis 7 containers with Testcontainers. It verifies the public HTTP flow for asynchronous success, duplicate-order rejection, retry exhaustion with manual review, and `XCLAIM` recovery from a crashed consumer.
+秒杀集成测试使用 Testcontainers 自动启动隔离的 MySQL 8 和 Redis 7，因此运行测试时需要本机或 CI 提供 Docker。测试通过公开 HTTP 接口覆盖异步下单成功、一人一单、重试耗尽进入人工处理，以及崩溃消费者消息被 `XCLAIM` 接管。
 
-### Reproducible Seckill Load Test
+### 可复现秒杀压测
 
-Docker is required. The runner starts isolated application, MySQL, Redis, and k6 containers, performs a separate 50-VU warm-up, then tests 100, 500, and 1,000 concurrent users while verifying MySQL, Redis, and Redis Stream consistency.
+需要本机提供 Docker。脚本会启动隔离的应用、MySQL、Redis 和 k6 容器，先执行独立的 50 VU 预热，再依次测试 100、500、1000 并发用户，并自动校验 MySQL、Redis 与 Redis Stream 的数据一致性。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\load-tests\run-seckill-load-test.ps1
 ```
 
-See the [load-test report](docs/performance/seckill-load-test.md) for throughput, latency, asynchronous drain time, and consistency results.
+吞吐量、延迟、异步落库耗时和一致性结果见[秒杀压测报告](docs/performance/seckill-load-test.md)。
 
-### Seckill Observability
+### 秒杀可观测性
 
-Actuator runs on a separate management port. Only `health` and `prometheus` are enabled; endpoints such as `info`, `env`, and `configprops` remain disabled. Metric labels use fixed outcome/event enums and never include user ids, voucher ids, order ids, JWTs, or exception messages.
+Actuator 使用独立管理端口，只启用 `health` 和 `prometheus`；`info`、`env`、`configprops` 等端点保持关闭。指标标签全部来自固定枚举，不会写入用户 ID、优惠券 ID、订单 ID、JWT 或异常文本。
 
-| Prometheus metric | Type | Meaning |
+| Prometheus 指标 | 类型 | 含义 |
 | --- | --- | --- |
-| `sky_seckill_admission_requests_total` | Counter | accepted, sold-out, duplicate, invalid, and error admission outcomes |
-| `sky_seckill_admission_duration_seconds` | Histogram | synchronous Redis Lua admission latency by outcome |
-| `sky_seckill_processing_records_total` | Counter | processing attempts resulting in created, idempotent, retry, failed, manual-review, or malformed outcomes |
-| `sky_seckill_processing_duration_seconds` | Histogram | asynchronous record-processing latency by outcome |
-| `sky_seckill_stream_events_total` | Counter | `XCLAIM`, retry exhaustion, DLQ writes, consumer errors, and gauge refresh errors |
-| `sky_seckill_stream_pending` | Gauge | current pending-list size for consumer group `g1` |
-| `sky_seckill_stream_dlq_size` | Gauge | current dead-letter Stream length |
+| `sky_seckill_admission_requests_total` | Counter | 秒杀成功、售罄、重复、非法请求和异常准入结果 |
+| `sky_seckill_admission_duration_seconds` | Histogram | 按结果区分的 Redis Lua 同步准入耗时 |
+| `sky_seckill_processing_records_total` | Counter | 处理尝试，按创建、幂等成功、重试、失败、人工复核和格式错误结果统计 |
+| `sky_seckill_processing_duration_seconds` | Histogram | 按结果区分的异步消息处理耗时 |
+| `sky_seckill_stream_events_total` | Counter | `XCLAIM`、重试耗尽、DLQ、消费者异常和 Gauge 刷新异常 |
+| `sky_seckill_stream_pending` | Gauge | 消费组 `g1` 当前 pending 消息数 |
+| `sky_seckill_stream_dlq_size` | Gauge | 当前死信 Stream 长度 |
 
-Example PromQL:
+常用 PromQL：
 
 ```promql
 sum(rate(sky_seckill_admission_requests_total[1m])) by (outcome)
@@ -283,140 +314,57 @@ sky_seckill_stream_pending
 sky_seckill_stream_dlq_size
 ```
 
-`sky_seckill_processing_records_total` counts processing attempts rather than unique messages, so one message can first contribute a `retry` outcome and later contribute its terminal outcome. If a pending/DLQ gauge refresh fails, the gauge retains its last successfully observed value and the failure increments `sky_seckill_stream_events_total{event="state_refresh_error"}`.
+`sky_seckill_processing_records_total` 统计的是处理尝试，而不是去重后的消息数，因此同一条消息可能先产生一次 `retry`，之后再产生一次最终结果。pending/DLQ Gauge 刷新失败时会保留上一次成功获取的值，同时增加 `sky_seckill_stream_events_total{event="state_refresh_error"}`。
 
-Non-Docker runs bind the management server to `127.0.0.1` by default. Docker explicitly listens inside the container and restricts the host mapping to `127.0.0.1`. In a deployed environment, keep the management port behind a private network, gateway, or firewall rather than exposing it directly to the internet.
+非 Docker 启动时，管理服务默认只监听 `127.0.0.1`。Docker 容器内显式监听所有接口，但宿主机管理端口仍只映射到 `127.0.0.1`。部署时应继续通过内网、网关或防火墙限制访问，不要直接暴露到公网。
 
-Quick smoke test:
+冒烟测试：
 
 ```powershell
-$env:SKY_AUTH_FIXED_LOGIN_CODE="123456" # set this before starting the server
 powershell -ExecutionPolicy Bypass -File .\smoke-test.ps1 -Code 123456
 ```
 
-The script will:
+## 秒杀可靠性设计
 
-- send a login code
-- use the explicitly configured local development code
-- test public store, voucher, and blog APIs
-- test authenticated user, social, sign-in, and seckill APIs
+秒杀请求不会同步写入数据库，而是先通过 Redis Lua 完成库存校验、一人一单校验、库存预扣、订单状态记录和 Stream 消息写入，再由后台消费者异步创建订单。
 
-After startup:
+处理流程：
 
-- Swagger/Knife4j: `http://localhost:8080/doc.html`
+1. `POST /user/voucher-order/seckill/{id}` 返回订单 ID，并将订单状态原子记录为 `PENDING`
+2. 消费者从 `stream.orders` 读取消息并创建数据库订单
+3. 处理成功后原子更新为 `SUCCESS`、确认 Stream 消息并清理重试状态
+4. 处理失败时按固定间隔进行有限次数重试，避免消息持续热循环
+5. 消费者异常退出后，其他实例通过 `XPENDING + XCLAIM` 接管超过空闲时间的消息
+6. 重试耗尽后，先查询数据库最终状态；只有明确的重复订单或库存不一致才自动补偿
+7. 无法安全判断最终状态时不恢复库存、不释放资格，而是写入 DLQ 等待人工处理，避免错误回补造成超卖
+8. 未执行补偿的不确定状态允许被迟到的数据库成功结果修正为 `SUCCESS`
 
-## Recommended Demo Path
+客户端可通过以下接口查询异步处理结果：
 
-### 1. Login
-
-1. `POST /user/user/code?phone=13800138000`
-2. For local development only, set `SKY_AUTH_FIXED_LOGIN_CODE` before starting the server
-3. `POST /user/user/login`
-
-Example body:
-
-```json
-{
-  "phone": "13800138000",
-  "code": "123456"
-}
+```http
+GET /user/voucher-order/{orderId}/status
 ```
 
-Use the returned JWT in header:
+状态说明：
 
-```text
-authentication: <token>
-```
+- `PENDING`：已通过秒杀资格校验，正在异步创建订单
+- `SUCCESS`：数据库订单创建成功
+- `FAILED`：处理失败，可通过返回的 `message` 查看原因
 
-### 2. Local Life Flow
+状态接口会校验当前登录用户，不能查询其他用户的秒杀订单；Redis 状态丢失时会回源数据库确认结果。
 
-1. query store types: `GET /user/store-type/list`
-2. query stores by type: `GET /user/store/of/type?typeId=1&current=1`
-3. query vouchers of a store: `GET /user/voucher/list/1`
-4. create a seckill order: `POST /user/voucher-order/seckill/2`
-5. query the asynchronous result: `GET /user/voucher-order/{orderId}/status`
+相关配置可通过环境变量调整：
 
-### 3. Social Flow
-
-1. publish blog: `POST /user/blog`
-2. query hot blogs: `GET /user/blog/hot?current=1`
-3. like blog: `PUT /user/blog/like/{id}`
-4. follow user: `PUT /user/follow/{id}/true`
-5. query feed: `GET /user/blog/of/follow?lastId=<timestamp>&offset=0`
-6. daily sign: `POST /user/user/sign`
-7. sign count: `GET /user/user/sign/count`
-
-### 4. Take-out Flow
-
-1. manage address
-2. add items to shopping cart
-3. submit order: `POST /user/order/submit`
-4. pay order: `PUT /user/order/payment`
-
-If the current user has no WeChat `openid`, mock payment is disabled by default. Enable it only for local development with:
-
-- `SKY_PAY_MOCK_ENABLED=true`
-
-## High-Concurrency Seckill Design
-
-The seckill order flow is implemented in:
-
-- [VoucherOrderServiceImpl.java](sky-server/src/main/java/com/sky/service/impl/VoucherOrderServiceImpl.java)
-- [seckill.lua](sky-server/src/main/resources/seckill.lua)
-- [seckill_complete.lua](sky-server/src/main/resources/seckill_complete.lua)
-- [seckill_fail.lua](sky-server/src/main/resources/seckill_fail.lua)
-
-Flow:
-
-1. request reaches `/user/voucher-order/seckill/{id}`
-2. Lua checks stock and duplicate purchase, decrements stock, writes the Stream message, and records `PENDING` atomically
-3. the background consumer creates the database order asynchronously
-4. successful processing atomically records `SUCCESS`, acknowledges the Stream message, and clears retry state
-5. failed processing uses bounded delayed retries instead of a hot pending-list loop
-6. another instance can recover stale messages from crashed consumers through `XPENDING + XCLAIM`
-7. after retries are exhausted, the service checks the final database state before applying any compensation
-8. only deterministic conflicts are compensated automatically; uncertain outcomes keep their reservation and are sent to the DLQ for review
-9. failed or review-required messages are marked `FAILED` and acknowledged atomically, while a late confirmed database commit can still correct an uncompensated status to `SUCCESS`
-
-The client can poll `GET /user/voucher-order/{orderId}/status`. The endpoint only exposes the current user's order and falls back to the database when Redis status data is unavailable.
-
-Available states:
-
-- `PENDING`: qualification passed and the database order is being created
-- `SUCCESS`: the database order exists
-- `FAILED`: processing was terminated; the response may include a failure reason
-
-Reliability settings:
-
-| Environment variable | Default | Purpose |
+| 环境变量 | 默认值 | 说明 |
 | --- | ---: | --- |
-| `SKY_SECKILL_CONSUMER_NAME` | host name | consumer name prefix; each JVM appends a UUID |
-| `SKY_SECKILL_MAX_RETRIES` | `3` | maximum processing attempts |
-| `SKY_SECKILL_RETRY_DELAY_MS` | `2000` | delay before retrying current-consumer pending messages |
-| `SKY_SECKILL_CLAIM_IDLE_MS` | `30000` | idle time before another consumer may claim a message |
-| `SKY_SECKILL_BLOCK_TIMEOUT_MS` | `2000` | blocking Stream read timeout |
-| `SKY_SECKILL_METRICS_REFRESH_MS` | `5000` | interval for refreshing pending and DLQ gauges |
+| `SKY_SECKILL_CONSUMER_NAME` | 当前主机名 | 消费者名称前缀，每个 JVM 会自动追加 UUID |
+| `SKY_SECKILL_MAX_RETRIES` | `3` | 单条消息最大处理次数 |
+| `SKY_SECKILL_RETRY_DELAY_MS` | `2000` | 当前消费者重试间隔，单位毫秒 |
+| `SKY_SECKILL_CLAIM_IDLE_MS` | `30000` | 消息空闲多久后允许被其他消费者接管 |
+| `SKY_SECKILL_BLOCK_TIMEOUT_MS` | `2000` | Stream 阻塞读取超时时间，单位毫秒 |
+| `SKY_SECKILL_METRICS_REFRESH_MS` | `5000` | pending 和 DLQ Gauge 的刷新间隔，单位毫秒 |
 
-## Important Entry Files
+## 接口文档
 
-- app start: [SkyApplication.java](sky-server/src/main/java/com/sky/SkyApplication.java)
-- user login: [UserController.java](sky-server/src/main/java/com/sky/controller/user/UserController.java)
-- store APIs: [StoreController.java](sky-server/src/main/java/com/sky/controller/user/StoreController.java)
-- voucher APIs: [VoucherController.java](sky-server/src/main/java/com/sky/controller/user/VoucherController.java)
-- seckill ordering: [VoucherOrderServiceImpl.java](sky-server/src/main/java/com/sky/service/impl/VoucherOrderServiceImpl.java)
-- seckill metrics: [SeckillMetrics.java](sky-server/src/main/java/com/sky/metrics/SeckillMetrics.java)
-- social APIs: [BlogController.java](sky-server/src/main/java/com/sky/controller/user/BlogController.java)
-- follow APIs: [FollowController.java](sky-server/src/main/java/com/sky/controller/user/FollowController.java)
-- order flow: [OrderServiceImpl.java](sky-server/src/main/java/com/sky/service/impl/OrderServiceImpl.java)
-
-## Project Presentation
-
-- [Chinese resume bullets, three-minute walkthrough, design trade-offs, failure scenarios, and interview questions](docs/project-presentation-cn.md)
-- [Reproducible seckill load-test report](docs/performance/seckill-load-test.md)
-- [HTTP endpoint overview](API_OVERVIEW.md)
-
-## Project Summary
-
-You can describe this project like this:
-
-> Built a Spring Boot local life platform by integrating take-out ordering, store discovery, voucher marketing, social blog interaction, and high-concurrency seckill ordering. Implemented JWT login, Redis caching, BitMap sign-in, ZSet-based feed/likes, and Lua + Redis Stream asynchronous order processing.
+- Knife4j：`http://localhost:8080/doc.html`
+- [接口总览](API_OVERVIEW.md)
