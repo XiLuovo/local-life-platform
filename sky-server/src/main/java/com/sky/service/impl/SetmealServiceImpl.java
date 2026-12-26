@@ -9,6 +9,7 @@ import com.sky.dto.SetmealPageQueryDTO;
 import com.sky.entity.Dish;
 import com.sky.entity.Setmeal;
 import com.sky.entity.SetmealDish;
+import com.sky.exception.BaseException;
 import com.sky.exception.DeletionNotAllowedException;
 import com.sky.exception.SetmealEnableFailedException;
 import com.sky.mapper.DishMapper;
@@ -23,6 +24,7 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.CollectionUtils;
 
 import java.util.List;
 
@@ -47,6 +49,7 @@ public class SetmealServiceImpl implements SetmealService {
      */
     @Transactional
     public void saveWithDish(SetmealDTO setmealDTO) {
+        List<SetmealDish> setmealDishes = requireDishes(setmealDTO);
         Setmeal setmeal = new Setmeal();
         BeanUtils.copyProperties(setmealDTO, setmeal);
 
@@ -56,7 +59,6 @@ public class SetmealServiceImpl implements SetmealService {
         //获取生成的套餐id
         Long setmealId = setmeal.getId();
 
-        List<SetmealDish> setmealDishes = setmealDTO.getSetmealDishes();
         setmealDishes.forEach(setmealDish -> {
             setmealDish.setSetmealId(setmealId);
         });
@@ -121,6 +123,7 @@ public class SetmealServiceImpl implements SetmealService {
      */
     @Transactional
     public void update(SetmealDTO setmealDTO) {
+        List<SetmealDish> setmealDishes = requireDishes(setmealDTO);
         Setmeal setmeal = new Setmeal();
         BeanUtils.copyProperties(setmealDTO, setmeal);
 
@@ -133,12 +136,18 @@ public class SetmealServiceImpl implements SetmealService {
         //2、删除套餐和菜品的关联关系，操作setmeal_dish表，执行delete
         setmealDishMapper.deleteBySetmealId(setmealId);
 
-        List<SetmealDish> setmealDishes = setmealDTO.getSetmealDishes();
         setmealDishes.forEach(setmealDish -> {
             setmealDish.setSetmealId(setmealId);
         });
         //3、重新插入套餐和菜品的关联关系，操作setmeal_dish表，执行insert
         setmealDishMapper.insertBatch(setmealDishes);
+    }
+
+    private static List<SetmealDish> requireDishes(SetmealDTO request) {
+        if (request == null || CollectionUtils.isEmpty(request.getSetmealDishes())) {
+            throw new BaseException("套餐至少需要一道菜品");
+        }
+        return request.getSetmealDishes();
     }
 
     /**
