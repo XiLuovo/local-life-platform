@@ -14,8 +14,8 @@ import com.sky.vo.SetmealOverViewVO;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -91,8 +91,10 @@ public class WorkspaceServiceImpl implements WorkspaceService {
      * @return
      */
     public OrderOverViewVO getOrderOverView() {
-        Map map = new HashMap();
-        map.put("begin", LocalDateTime.now().with(LocalTime.MIN));
+        LocalDate today = LocalDate.now();
+        Map<String, Object> map = new HashMap<>();
+        map.put("begin", today.atStartOfDay());
+        map.put("end", today.plusDays(1).atStartOfDay());
         map.put("status", Orders.TO_BE_CONFIRMED);
 
         //待接单
